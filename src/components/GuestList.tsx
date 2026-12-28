@@ -106,6 +106,23 @@ function formatDateOnly(value: string | null | undefined) {
 
 type ExportTable = { title: string; headers: string[]; rows: (string | number)[][] }
 
+function splitGuestPdfTable(table: ExportTable): ExportTable[] {
+  const groups: { title: string; columns: number[] }[] = [
+    { title: 'Guest and RSVP', columns: [1, 2, 3, 4, 5, 6] },
+    { title: 'Gifts and Pakwan', columns: [7, 8, 9, 10, 11, 12] },
+    { title: 'Invitation and calls', columns: [13, 14, 15, 16] },
+    { title: 'Lodging', columns: [17, 18, 19, 20, 21, 22] },
+    { title: 'Notes', columns: [23] },
+  ]
+  for (let start = 24; start < table.headers.length; start += 5) {
+    groups.push({ title: 'Additional RSVP answers', columns: Array.from({ length: Math.min(5, table.headers.length - start) }, (_, index) => start + index) })
+  }
+  return groups.map(({ title, columns }) => {
+    const indices = [0, ...columns]
+    return { title, headers: indices.map(index => table.headers[index]), rows: table.rows.map(row => indices.map(index => row[index] ?? '')) }
+  })
+}
+
 function fileSlug(value: string) {
   return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'planning-space'
 }
@@ -582,13 +599,13 @@ export function GuestList({ workspaceId, workspaces, onWorkspaceChange, onBackTo
     if (filteredGuests.some(guest => guest.public_rsvp_custom_answers?.guest_entered_name?.value)) {
       customFields.set('guest_entered_name', 'Name entered by guest')
     }
-    const headers = ['Guest name', 'Contact name', 'Phone', 'Guests', 'RSVP status', 'Self RSVP', 'Invitation sent', 'Invitation sent at', 'Invitation call made', 'Last call at', 'Check-in', 'Check-out', 'Number of rooms', 'Allotted room numbers', 'Notes', ...customFields.values()]
-    const rows = filteredGuests.map(guest => [guest.family_name, guest.contact_name, guest.phone, guest.guest_count, rsvpLabel(guest), guest.self_rsvp ? 'Yes' : 'No', guest.invitation_sent ? 'Yes' : 'No', formatDate(guest.invitation_sent_at), guest.invitation_call_made ? 'Yes' : 'No', formatDate(guest.last_called_at), formatDateOnly(guest.public_rsvp_checkin_date) || formatDate(guest.check_in_at), formatDateOnly(guest.public_rsvp_checkout_date) || formatDate(guest.check_out_at), guest.room_count ?? '', guest.assigned_room_numbers.filter(room => room.trim()).join(', '), guest.notes, ...Array.from(customFields.keys(), id => guest.public_rsvp_custom_answers?.[id]?.value ?? '')])
+    const headers = ['Guest name', 'Contact name', 'Phone', 'Guests', 'RSVP status', 'Self RSVP', 'Card only', 'Marked for gifts', 'Wedding gift description', 'Return gift description', 'Welcome gift given', 'Final gift given', 'Pakwan given', 'Invitation sent', 'Invitation sent at', 'Invitation call made', 'Last call at', 'Check-in', 'Check-out', 'Number of rooms', 'Allotted room numbers', 'Checked in', 'Checked out', 'Notes', ...customFields.values()]
+    const rows = filteredGuests.map(guest => [guest.family_name, guest.contact_name, guest.phone, guest.guest_count, rsvpLabel(guest), guest.self_rsvp ? 'Yes' : 'No', guest.card_only ? 'Yes' : 'No', guest.marked_for_gifts ? 'Yes' : 'No', guest.wedding_gift_description ?? '', guest.return_gift_description ?? '', guest.welcome_gift_given ? 'Yes' : 'No', guest.final_gift_given ? 'Yes' : 'No', guest.pakwan_given ? 'Yes' : 'No', guest.invitation_sent ? 'Yes' : 'No', formatDate(guest.invitation_sent_at), guest.invitation_call_made ? 'Yes' : 'No', formatDate(guest.last_called_at), formatDateOnly(guest.public_rsvp_checkin_date) || formatDate(guest.check_in_at), formatDateOnly(guest.public_rsvp_checkout_date) || formatDate(guest.check_out_at), guest.room_count ?? '', (guest.assigned_room_numbers ?? []).filter(room => room.trim()).join(', '), guest.checked_in ? 'Yes' : 'No', guest.checked_out ? 'Yes' : 'No', guest.notes, ...Array.from(customFields.keys(), id => guest.public_rsvp_custom_answers?.[id]?.value ?? '')])
     const table = { title: 'Guest details', headers, rows }
     const name = `knotlist-${fileSlug(workspaceName)}-guests`
     try {
       if (format === 'csv') saveCsvExport(`${name}.csv`, table)
-      else await savePdfExport(`${name}.pdf`, `${workspaceName} · Guests`, [table])
+      else await savePdfExport(`${name}.pdf`, `${workspaceName} · Guests`, splitGuestPdfTable(table))
     } catch {
       setToast(`Could not create the ${format.toUpperCase()} export. Please try again.`)
       window.setTimeout(() => setToast(''), 3500)
