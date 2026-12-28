@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, FormEvent } from 'react'
-import { ArrowLeft, BedDouble, CalendarDays, Check, ChevronDown, ChevronRight, Copy, Edit3, FileDown, FileSpreadsheet, FileText, Gift, Heart, ListChecks, LoaderCircle, LogOut, Mail, MessageCircle, Phone, Plus, Search, Settings2, Table2, Trash2, Upload, UserPlus, UserRound, Users, X } from 'lucide-react'
+import { ArrowLeft, BedDouble, CalendarDays, Check, ChevronDown, ChevronRight, Copy, Edit3, FileDown, FileSpreadsheet, FileText, Gift, Heart, ListChecks, LoaderCircle, LogOut, Mail, MessageCircle, Phone, Plus, Search, Settings2, Table2, Trash2, Upload, UserPlus, UserRound, Users, UtensilsCrossed, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { copyTextToClipboard } from '../lib/copyTextToClipboard'
 import { normalizePublicRsvpSettings } from '../lib/publicRsvp'
@@ -15,12 +15,12 @@ import { DropdownSelect } from './DropdownSelect'
 type RsvpStatus = 'pending' | 'confirmed' | 'maybe' | 'declined'
 type Filter = 'all' | 'invite' | 'card_only' | 'rsvp' | 'confirmed' | 'declined' | 'self_rsvp'
 type ViewMode = 'cards' | 'spreadsheet'
-type WorkspaceSection = 'guests' | 'lodging' | 'gifts' | 'tasks' | 'whatsapp' | 'settings'
+type WorkspaceSection = 'guests' | 'lodging' | 'gifts' | 'pakwan' | 'tasks' | 'whatsapp' | 'settings'
 type GiftField = 'welcome_gift_given' | 'final_gift_given'
 
 const workspaceSectionStorageKey = (workspaceId: string) => `knotlist.workspaceSection.${workspaceId}`
 const isWorkspaceSection = (value: string | null): value is WorkspaceSection =>
-  value === 'guests' || value === 'lodging' || value === 'gifts' || value === 'tasks' || value === 'whatsapp' || value === 'settings'
+  value === 'guests' || value === 'lodging' || value === 'gifts' || value === 'pakwan' || value === 'tasks' || value === 'whatsapp' || value === 'settings'
 
 export type GuestGroup = {
   id: string
@@ -52,6 +52,9 @@ export type GuestGroup = {
   welcome_gift_given?: boolean
   final_gift_given?: boolean
   marked_for_gifts?: boolean
+  wedding_gift_description?: string | null
+  return_gift_description?: string | null
+  pakwan_given?: boolean
   created_at: string
   updated_at: string
 }
@@ -253,6 +256,7 @@ export function GuestList({ workspaceId, workspaces, onWorkspaceChange, onBackTo
       if (canReadGuestData) availableSections.push('guests')
       if (canReadLodgingData) availableSections.push('lodging')
       if (!giftsRead.error && giftsRead.data === true) availableSections.push('gifts')
+      if (canReadGuestData) availableSections.push('pakwan')
       if (!tasksManage.error && tasksManage.data === true) availableSections.push('tasks')
       if (canManageGuestData) availableSections.push('whatsapp')
       if (canManageGuestData) availableSections.push('settings')
@@ -376,7 +380,7 @@ export function GuestList({ workspaceId, workspaces, onWorkspaceChange, onBackTo
   useEffect(() => {
     const refreshOnReturn = () => {
       if (document.visibilityState !== 'visible'
-        || !['guests', 'lodging', 'gifts'].includes(section)
+        || !['guests', 'lodging', 'gifts', 'pakwan'].includes(section)
         || loading || editorOpen || lodgingEditingGuest || detailsGuest
         || lodgingDocumentsGuest || peopleOpen || deletingGuestId
         || savingGiftFields.size > 0 || savingLodgingStatuses.size > 0) return
@@ -463,6 +467,37 @@ export function GuestList({ workspaceId, workspaces, onWorkspaceChange, onBackTo
     } else {
       void loadGuests(true)
     }
+  }, [canManageGifts, workspaceId])
+
+  const updatePakwan = useCallback(async (guest: GuestGroup, given: boolean) => {
+    if (!supabase || !canManageGuests) return
+    const key = `${guest.id}:pakwan`
+    setSavingGiftFields(current => new Set(current).add(key))
+    setGuests(current => current.map(item => item.id === guest.id ? { ...item, pakwan_given: given } : item))
+    const { data, error } = await supabase.rpc('update_workspace_pakwan_status', {
+      requested_workspace_id: workspaceId,
+      requested_guest_group_id: guest.id,
+      requested_given: given,
+    })
+    setSavingGiftFields(current => { const next = new Set(current); next.delete(key); return next })
+    if (error || data !== true) {
+      setGuests(current => current.map(item => item.id === guest.id ? { ...item, pakwan_given: guest.pakwan_given } : item))
+      setToast('Could not save the Pakwan status. Please try again.')
+      window.setTimeout(() => setToast(''), 3500)
+    }
+  }, [canManageGuests, workspaceId])
+
+  const updateReturnGiftDescription = useCallback(async (guest: GuestGroup, description: string) => {
+    if (!supabase || !canManageGifts) return 'You do not have permission to edit gifts.'
+    const { data, error } = await supabase.rpc('update_workspace_return_gift_description', {
+      requested_workspace_id: workspaceId,
+      requested_guest_group_id: guest.id,
+      requested_description: description,
+    })
+    if (error) return giftSaveError(error)
+    if (data !== true) return 'The database did not confirm the save. Please try again.'
+    setGuests(current => current.map(item => item.id === guest.id ? { ...item, return_gift_description: description.trim() } : item))
+    return null
   }, [canManageGifts, workspaceId])
 
   const updateLodgingStatus = useCallback(async (guest: GuestGroup, checkedIn: boolean, checkedOut: boolean) => {
@@ -595,6 +630,7 @@ export function GuestList({ workspaceId, workspaces, onWorkspaceChange, onBackTo
             {canAccessGuests && <button className={section === 'guests' ? 'section-selected' : ''} aria-current={section === 'guests' ? 'page' : undefined} onClick={() => selectSection('guests')}><Users size={17} /><span>Guests</span></button>}
             {canAccessLodging && <button className={section === 'lodging' ? 'section-selected' : ''} aria-current={section === 'lodging' ? 'page' : undefined} onClick={() => selectSection('lodging')}><BedDouble size={17} /><span>Lodging</span></button>}
             {canAccessGifts && <button className={section === 'gifts' ? 'section-selected' : ''} aria-current={section === 'gifts' ? 'page' : undefined} onClick={() => selectSection('gifts')}><Gift size={17} /><span>Gifts</span></button>}
+            {canAccessGuests && <button className={section === 'pakwan' ? 'section-selected' : ''} aria-current={section === 'pakwan' ? 'page' : undefined} onClick={() => selectSection('pakwan')}><UtensilsCrossed size={17} /><span>Pakwan</span></button>}
             {canAccessTasks && <button className={section === 'tasks' ? 'section-selected' : ''} aria-current={section === 'tasks' ? 'page' : undefined} onClick={() => selectSection('tasks')}><ListChecks size={17} /><span>Tasks</span></button>}
             {canManageGuests && <button className={section === 'whatsapp' ? 'section-selected' : ''} aria-current={section === 'whatsapp' ? 'page' : undefined} onClick={() => selectSection('whatsapp')}><MessageCircle size={17} /><span>Invite</span></button>}
             {canManageGuests && <button className={section === 'settings' ? 'section-selected' : ''} aria-current={section === 'settings' ? 'page' : undefined} onClick={() => selectSection('settings')}><Settings2 size={17} /><span>Settings</span></button>}
@@ -616,9 +652,9 @@ export function GuestList({ workspaceId, workspaces, onWorkspaceChange, onBackTo
           {loading ? <div className="guest-loading"><LoaderCircle className="spin" size={22} /> Loading guests…</div> : loadError ? <div className="guest-state error-state"><h2>Couldn’t load the guest list</h2><p>{loadError.includes('schema cache') || loadError.includes('guest_groups') ? 'The guest-list database setup hasn’t been applied yet. Ask your project admin to apply the guest-list migration.' : 'Check your connection or workspace access, then try again.'}</p><button className="secondary-button" onClick={() => void loadGuests()}>Try again</button></div> : guests.length === 0 ? <div className="guest-state"><div className="empty-mark"><Users size={23} /></div><h2>Start with one guest</h2><p>Add a guest you’re inviting. You can fill in invitation, RSVP, and stay details now or later.</p><button className="primary-button" onClick={() => showEditor()}><Plus size={17} /> Add your first guest</button></div> : filteredGuests.length === 0 ? <div className="guest-state compact-state"><h2>No guests match this view</h2><p>Try a different search or filter.</p><button className="text-button" onClick={() => { setSearch(''); setFilter('all') }}>Clear search and filters</button></div> : viewMode === 'spreadsheet' ? <GuestSpreadsheet key={workspaceId} guests={filteredGuests} canDelete={canManageGuests} deletingGuestId={deletingGuestId} onDelete={guest => void deleteGuest(guest)} onOpen={guest => setDetailsGuest(guest)} onEdit={guest => showEditor(guest)} /> : <section className="guest-list" aria-label="Guests you are inviting">{filteredGuests.map(guest => <GuestCard key={guest.id} guest={guest} workspaceId={workspaceId} canDelete={canManageGuests} deleting={deletingGuestId === guest.id} onDelete={() => void deleteGuest(guest)} onOpen={() => setDetailsGuest(guest)} onEdit={() => showEditor(guest)} />)}</section>}
           <footer className="guest-footer">Your guest list is shared with people who have access to this planning space.</footer>
         </div>
-        </> : section === 'lodging' && canAccessLodging ? <LodgingView guests={guests} workspaceName={workspaceName} loading={loading} loadError={loadError} viewMode={lodgingViewMode} onViewModeChange={setLodgingViewMode} canEdit={canManageLodging} savingStatuses={savingLodgingStatuses} onStatusChange={updateLodgingStatus} onRetry={() => void loadGuests()} onEdit={setLodgingEditingGuest} onViewDocuments={setLodgingDocumentsGuest} /> : section === 'gifts' && canAccessGifts ? <GiftTracker guests={guests} workspaceName={workspaceName} loading={loading} loadError={loadError} canEdit={canManageGifts} savingGiftFields={savingGiftFields} onRetry={() => void loadGuests()} onToggle={updateGiftField} /> : section === 'tasks' && canAccessTasks ? <TasksView workspaceId={workspaceId} canManage={canManageTasks} /> : section === 'whatsapp' && canManageGuests ? <WhatsAppInvites workspaceId={workspaceId} workspaceName={workspaceName} guests={guests} onMarkInvitationSent={markInvitationSentFromShare} /> : section === 'settings' && canManageGuests ? <RsvpSettingsModule workspaceId={workspaceId} workspaceName={workspaceName} /> : <div className="guest-loading"><LoaderCircle className="spin" size={22} />{loading ? 'Loading workspace access…' : loadError || 'No sections are available for your access level.'}</div>}
+        </> : section === 'lodging' && canAccessLodging ? <LodgingView guests={guests} workspaceName={workspaceName} loading={loading} loadError={loadError} viewMode={lodgingViewMode} onViewModeChange={setLodgingViewMode} canEdit={canManageLodging} savingStatuses={savingLodgingStatuses} onStatusChange={updateLodgingStatus} onRetry={() => void loadGuests()} onEdit={setLodgingEditingGuest} onViewDocuments={setLodgingDocumentsGuest} /> : section === 'gifts' && canAccessGifts ? <GiftTracker guests={guests} workspaceName={workspaceName} loading={loading} loadError={loadError} canEdit={canManageGifts} savingGiftFields={savingGiftFields} onRetry={() => void loadGuests()} onToggle={updateGiftField} onReturnDescriptionSave={updateReturnGiftDescription} /> : section === 'pakwan' && canAccessGuests ? <PakwanView guests={guests} workspaceName={workspaceName} loading={loading} loadError={loadError} onRetry={() => void loadGuests()} canEdit={canManageGuests} savingFields={savingGiftFields} onToggle={updatePakwan} /> : section === 'tasks' && canAccessTasks ? <TasksView workspaceId={workspaceId} canManage={canManageTasks} /> : section === 'whatsapp' && canManageGuests ? <WhatsAppInvites workspaceId={workspaceId} workspaceName={workspaceName} guests={guests} onMarkInvitationSent={markInvitationSentFromShare} /> : section === 'settings' && canManageGuests ? <RsvpSettingsModule workspaceId={workspaceId} workspaceName={workspaceName} /> : <div className="guest-loading"><LoaderCircle className="spin" size={22} />{loading ? 'Loading workspace access…' : loadError || 'No sections are available for your access level.'}</div>}
       </main>
-      <nav className="mobile-workspace-nav" aria-label="Planning space sections">{canAccessGuests && <button className={section === 'guests' ? 'section-selected' : ''} aria-current={section === 'guests' ? 'page' : undefined} onClick={() => selectSection('guests')}><Users size={18} /><span>Guests</span></button>}{canAccessLodging && <button className={section === 'lodging' ? 'section-selected' : ''} aria-current={section === 'lodging' ? 'page' : undefined} onClick={() => selectSection('lodging')}><BedDouble size={18} /><span>Lodging</span></button>}{canAccessGifts && <button className={section === 'gifts' ? 'section-selected' : ''} aria-current={section === 'gifts' ? 'page' : undefined} onClick={() => selectSection('gifts')}><Gift size={18} /><span>Gifts</span></button>}{canAccessTasks && <button className={section === 'tasks' ? 'section-selected' : ''} aria-current={section === 'tasks' ? 'page' : undefined} onClick={() => selectSection('tasks')}><ListChecks size={18} /><span>Tasks</span></button>}{canManageGuests && <button className={section === 'whatsapp' ? 'section-selected' : ''} aria-current={section === 'whatsapp' ? 'page' : undefined} onClick={() => selectSection('whatsapp')}><MessageCircle size={18} /><span>Invite</span></button>}</nav>
+      <nav className="mobile-workspace-nav" aria-label="Planning space sections">{canAccessGuests && <button className={section === 'guests' ? 'section-selected' : ''} aria-current={section === 'guests' ? 'page' : undefined} onClick={() => selectSection('guests')}><Users size={18} /><span>Guests</span></button>}{canAccessLodging && <button className={section === 'lodging' ? 'section-selected' : ''} aria-current={section === 'lodging' ? 'page' : undefined} onClick={() => selectSection('lodging')}><BedDouble size={18} /><span>Lodging</span></button>}{canAccessGifts && <button className={section === 'gifts' ? 'section-selected' : ''} aria-current={section === 'gifts' ? 'page' : undefined} onClick={() => selectSection('gifts')}><Gift size={18} /><span>Gifts</span></button>}{canAccessGuests && <button className={section === 'pakwan' ? 'section-selected' : ''} aria-current={section === 'pakwan' ? 'page' : undefined} onClick={() => selectSection('pakwan')}><UtensilsCrossed size={18} /><span>Pakwan</span></button>}{canAccessTasks && <button className={section === 'tasks' ? 'section-selected' : ''} aria-current={section === 'tasks' ? 'page' : undefined} onClick={() => selectSection('tasks')}><ListChecks size={18} /><span>Tasks</span></button>}{canManageGuests && <button className={section === 'whatsapp' ? 'section-selected' : ''} aria-current={section === 'whatsapp' ? 'page' : undefined} onClick={() => selectSection('whatsapp')}><MessageCircle size={18} /><span>Invite</span></button>}</nav>
       </div>
 
       {editorOpen && <GuestEditor key={editingGuest?.id ?? 'new'} workspaceId={workspaceId} guest={editingGuest} onClose={() => setEditorOpen(false)} onSaved={(guest, documentStatus) => notifySaved(guest, Boolean(editingGuest), documentStatus)} />}
@@ -642,7 +678,16 @@ type WorkspacePerson = {
 
 type InviteRoleKey = 'admin' | 'lodging_manager'
 
-function GiftTracker({ guests, workspaceName, loading, loadError, canEdit, savingGiftFields, onRetry, onToggle }: {
+function giftSaveError(error: { code?: string; message?: string }): string {
+  if (error.code === 'PGRST202' || error.code === 'PGRST204' || error.code === '42883' || error.code === '42703') {
+    return 'Gift saving is not set up yet. Apply the gift description migration in Supabase and try again.'
+  }
+  if (error.code === '42501' || error.code === '28000') return 'You do not have permission to edit gifts in this planning space.'
+  if (error.code === 'P0002') return 'This guest could not be found. Refresh the guest list and try again.'
+  return `Could not save the description${error.code ? ` (${error.code})` : ''}. Please try again.`
+}
+
+function GiftTracker({ guests, workspaceName, loading, loadError, canEdit, savingGiftFields, onRetry, onToggle, onReturnDescriptionSave }: {
   guests: GuestGroup[]
   workspaceName: string
   loading: boolean
@@ -651,6 +696,7 @@ function GiftTracker({ guests, workspaceName, loading, loadError, canEdit, savin
   savingGiftFields: Set<string>
   onRetry: () => void
   onToggle: (guest: GuestGroup, field: GiftField, value: boolean) => void
+  onReturnDescriptionSave: (guest: GuestGroup, description: string) => Promise<string | null>
 }) {
   const [module, setModule] = useState<'welcome' | 'final'>('welcome')
   const [search, setSearch] = useState('')
@@ -671,8 +717,8 @@ function GiftTracker({ guests, workspaceName, loading, loadError, canEdit, savin
   }, [eligibleGuests, search, giftFilter, field])
 
   async function exportGift(format: 'csv' | 'pdf') {
-    const headers = ['Guest name', `${title} given`]
-    const rows = visibleGuests.map(guest => [guest.family_name, guest[field] === true ? 'Yes' : 'No'])
+    const headers = ['Guest name', `${title} given`, 'Return gift description']
+    const rows = visibleGuests.map(guest => [guest.family_name, guest[field] === true ? 'Yes' : 'No', guest.return_gift_description ?? ''])
     const table = { title, headers, rows }
     const name = `knotlist-${fileSlug(workspaceName)}-${fileSlug(title)}`
     setExportError('')
@@ -701,26 +747,103 @@ function GiftTracker({ guests, workspaceName, loading, loadError, canEdit, savin
           : loadError ? <div className="guest-state error-state"><h2>Couldn’t load gift tracking</h2><p>Check your connection or workspace access, then try again.</p><button className="secondary-button" onClick={onRetry}>Try again</button></div>
             : eligibleGuests.length === 0 ? <div className="guest-state"><div className="empty-mark"><Gift size={23} /></div><h2>No guests to track</h2><p>Only confirmed guests marked for gifts appear here.</p></div>
               : visibleGuests.length === 0 ? <div className="guest-state compact-state"><h2>No guests match this view</h2><p>Try another name or gift status.</p><button className="text-button" onClick={() => { setSearch(''); setGiftFilter('all') }}>Clear search and filters</button></div>
-                : <table className="gift-table"><thead><tr><th scope="col">Guest</th><th scope="col">{title} given</th></tr></thead><tbody>{visibleGuests.map(guest => {
+                : <table className="gift-table"><thead><tr><th scope="col">Guest</th><th scope="col">{title} given</th><th scope="col">Return gift description</th></tr></thead><tbody>{visibleGuests.map(guest => {
                 const key = `${guest.id}:${field}`
                 const saving = savingGiftFields.has(key)
-                return <GiftRow key={guest.id} guest={guest} field={field} title={title} canEdit={canEdit} saving={saving} onToggle={onToggle} />
+                return <GiftRow key={guest.id} guest={guest} field={field} title={title} canEdit={canEdit} saving={saving} onToggle={onToggle} onReturnDescriptionSave={onReturnDescriptionSave} />
               })}</tbody></table>}
       </div>
     </section>
   </>
 }
 
-const GiftRow = memo(function GiftRow({ guest, field, title, canEdit, saving, onToggle }: {
+function PakwanView({ guests, workspaceName, loading, loadError, onRetry, canEdit, savingFields, onToggle }: {
+  guests: GuestGroup[]
+  workspaceName: string
+  loading: boolean
+  loadError: string
+  onRetry: () => void
+  canEdit: boolean
+  savingFields: Set<string>
+  onToggle: (guest: GuestGroup, given: boolean) => void
+}) {
+  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState<'all' | 'given' | 'not_given'>('all')
+  const [exportError, setExportError] = useState('')
+  const confirmedGuests = useMemo(() => guests.filter(guest => guest.rsvp_status === 'confirmed'), [guests])
+  const visibleGuests = useMemo(() => {
+    const needle = search.trim().toLocaleLowerCase()
+    return confirmedGuests.filter(guest => (!needle || guest.family_name.toLocaleLowerCase().includes(needle)) && (filter === 'all' || (filter === 'given' ? guest.pakwan_given === true : guest.pakwan_given !== true)))
+  }, [confirmedGuests, search, filter])
+  const givenCount = confirmedGuests.filter(guest => guest.pakwan_given === true).length
+  const notGivenCount = confirmedGuests.length - givenCount
+
+  async function exportPakwan(format: 'csv' | 'pdf') {
+    const headers = ['Guest name', 'Guests', 'Pakwan given']
+    const rows = visibleGuests.map(guest => [guest.family_name, guest.guest_count, guest.pakwan_given ? 'Yes' : 'No'])
+    const table = { title: 'Pakwan', headers, rows }
+    const name = `knotlist-${fileSlug(workspaceName)}-pakwan`
+    setExportError('')
+    try {
+      if (format === 'csv') saveCsvExport(`${name}.csv`, table)
+      else await savePdfExport(`${name}.pdf`, `${workspaceName} · Pakwan`, [table])
+    } catch {
+      setExportError(`Could not create the ${format.toUpperCase()} export. Please try again.`)
+    }
+  }
+
+  return <>
+    <div className="gift-heading"><h1>Pakwan</h1><div className="gift-heading-actions"><ExportActions onCsv={() => void exportPakwan('csv')} onPdf={() => void exportPakwan('pdf')} disabled={visibleGuests.length === 0} /></div></div>
+    <section className="gift-module-panel" role="tabpanel">
+      <div className="gift-module-summary"><div><h2>Pakwan</h2></div><span>{givenCount} of {confirmedGuests.length} given</span></div>
+      <label className="guest-search gift-search"><Search size={17} /><input aria-label="Search confirmed guests for pakwan" placeholder="Search guests" value={search} onChange={event => setSearch(event.target.value)} />{search && <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setSearch('')}><X size={15} /></button>}</label>
+      <nav className="gift-filters" aria-label="Filter Pakwan status">
+        {([['all', 'All', confirmedGuests.length], ['given', 'Given', givenCount], ['not_given', 'Not given', notGivenCount]] as const).map(([key, label, count]) => <button key={key} className={`filter-chip ${filter === key ? 'filter-active' : ''}`} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label} <span className="filter-count">{count}</span></button>)}
+      </nav>
+      <div className="gift-list-toolbar"><span className="gift-visible-count">Showing {visibleGuests.length} {visibleGuests.length === 1 ? 'guest' : 'guests'}</span></div>
+      {exportError && <p className="export-error" role="alert">{exportError}</p>}
+      <div className="gift-table-scroll">
+        {loading ? <div className="guest-loading"><LoaderCircle className="spin" size={22} />Loading pakwan…</div>
+          : loadError ? <div className="guest-state error-state"><h2>Couldn’t load pakwan</h2><p>Check your connection or workspace access, then try again.</p><button className="secondary-button" onClick={onRetry}>Try again</button></div>
+            : confirmedGuests.length === 0 ? <div className="guest-state"><div className="empty-mark"><UtensilsCrossed size={23} /></div><h2>No confirmed guests</h2><p>Confirmed guests appear here for Pakwan.</p></div>
+              : visibleGuests.length === 0 ? <div className="guest-state compact-state"><h2>No guests match this view</h2><p>Try another name or status.</p><button className="text-button" onClick={() => { setSearch(''); setFilter('all') }}>Clear search and filters</button></div>
+                : <table className="gift-table"><thead><tr><th scope="col">Guest</th><th scope="col">Pakwan given</th></tr></thead><tbody>{visibleGuests.map(guest => <tr key={guest.id}><th scope="row">{guest.family_name}</th><td><label className="gift-checkbox"><input type="checkbox" checked={guest.pakwan_given === true} disabled={!canEdit || savingFields.has(`${guest.id}:pakwan`)} aria-label={`Pakwan given to ${guest.family_name}`} onChange={event => onToggle(guest, event.target.checked)} /><span className="sr-only">{guest.pakwan_given ? 'Given' : 'Not given'}</span></label></td></tr>)}</tbody></table>}
+      </div>
+    </section>
+  </>
+}
+
+const GiftRow = memo(function GiftRow({ guest, field, title, canEdit, saving, onToggle, onReturnDescriptionSave }: {
   guest: GuestGroup
   field: GiftField
   title: string
   canEdit: boolean
   saving: boolean
   onToggle: (guest: GuestGroup, field: GiftField, value: boolean) => void
+  onReturnDescriptionSave: (guest: GuestGroup, description: string) => Promise<string | null>
 }) {
-  return <tr><th scope="row">{guest.family_name}</th><td><label className="gift-checkbox"><input type="checkbox" checked={guest[field] === true} disabled={!canEdit || saving} aria-label={`${guest[field] ? 'Unmark' : 'Mark'} ${title.toLowerCase()} given for ${guest.family_name}`} onChange={event => onToggle(guest, field, event.target.checked)} /><span className="sr-only">{saving ? 'Saving' : guest[field] ? 'Given' : 'Not given'}</span></label></td></tr>
+  return <tr><th scope="row">{guest.family_name}</th><td><label className="gift-checkbox"><input type="checkbox" checked={guest[field] === true} disabled={!canEdit || saving} aria-label={`${title} given to ${guest.family_name}`} onChange={event => onToggle(guest, field, event.target.checked)} /><span className="sr-only">{saving ? 'Saving' : guest[field] ? 'Given' : 'Not given'}</span></label></td><td><GiftDescriptionCell label="Return gift description" value={guest.return_gift_description ?? ''} canEdit={canEdit} onSave={value => onReturnDescriptionSave(guest, value)} /></td></tr>
 })
+
+function GiftDescriptionCell({ label, value, canEdit, onSave }: {
+  label: string
+  value: string
+  canEdit: boolean
+  onSave: (value: string) => Promise<string | null>
+}) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  async function saveDescription() {
+    setBusy(true)
+    const saveError = await onSave(draft)
+    setBusy(false)
+    setError(saveError)
+    if (!saveError) setEditing(false)
+  }
+  return editing ? <div className="gift-description-editor"><textarea aria-label={label} value={draft} maxLength={500} onChange={event => setDraft(event.target.value)} /><div><button type="button" className="text-button" disabled={busy} onClick={() => void saveDescription()}>{busy ? 'Saving…' : 'Save'}</button><button type="button" className="text-button" disabled={busy} onClick={() => { setEditing(false); setError(null) }}>Cancel</button></div>{error && <span role="alert">{error}</span>}</div> : <button type="button" className="gift-description-button" disabled={!canEdit} aria-label={`${label}: ${value || 'Empty'}`} onClick={() => { setDraft(value); setEditing(true) }}>{value || (canEdit ? 'Add description' : '—')}{canEdit && <Edit3 size={13} />}</button>
+}
 
 const LodgingSpreadsheetRow = memo(function LodgingSpreadsheetRow({ guest, canEdit, saving, onStatusChange, onEdit, onViewDocuments }: {
   guest: GuestGroup
@@ -1026,7 +1149,7 @@ const GuestCard = memo(function GuestCard({ guest, workspaceId, canDelete, delet
     <article className="guest-card">
       <button className="guest-card-main" onClick={onOpen} aria-label={`View ${guest.family_name}`}>
         <div className="guest-card-title"><div><h2>{guest.family_name}</h2>{getLodgingRsvpName(guest) && <span className="guest-rsvp-name">RSVP name: {getLodgingRsvpName(guest)}</span>}{guest.contact_name && <span className="guest-contact">{guest.contact_name}{guest.phone ? ` · ${guest.phone}` : ''}</span>}</div><ChevronRight size={18} /></div>
-        <div className="guest-card-meta"><span className="expected-count"><Users size={15} />{guest.guest_count} {guest.guest_count === 1 ? 'guest' : 'guests'}</span><span className={`rsvp-pill ${guest.rsvp_status === 'pending' && !guest.invitation_sent ? 'rsvp-not-invited' : `rsvp-${guest.rsvp_status}`}`}>{rsvpLabel(guest)}</span>{guest.card_only && <span className="card-only-tag">Card only</span>}{guest.self_rsvp && <span className="self-rsvp-tag">Self RSVP</span>}</div>
+        <div className="guest-card-meta"><span className="expected-count"><Users size={15} />{guest.guest_count} {guest.guest_count === 1 ? 'guest' : 'guests'}</span><span className={`rsvp-pill ${guest.rsvp_status === 'pending' && !guest.invitation_sent ? 'rsvp-not-invited' : `rsvp-${guest.rsvp_status}`}`}>{rsvpLabel(guest)}</span>{guest.card_only && <span className="card-only-tag">Card only</span>}{guest.marked_for_gifts && <span className="self-rsvp-tag">Marked for gifts</span>}{guest.self_rsvp && <span className="self-rsvp-tag">Self RSVP</span>}</div>
         <div className="guest-card-status"><span className={guest.invitation_sent ? 'state-done' : 'state-todo'}><Mail size={14} />Invite {guest.invitation_sent ? `sent${guest.invitation_sent_at ? ` · ${formatDate(guest.invitation_sent_at)}` : ''}` : 'not sent'}</span><span className={guest.invitation_call_made ? 'state-done' : 'state-todo'}><Phone size={14} />Call {guest.invitation_call_made ? `made${guest.last_called_at ? ` · ${formatDate(guest.last_called_at)}` : ''}` : 'not made'}</span></div>
         {(stay || roomDetails) && <div className="guest-stay"><CalendarDays size={15} /><span>{stay || 'Stay dates not added'}</span>{roomDetails && <span className="room-count">{roomDetails}</span>}</div>}
       </button>
@@ -1051,7 +1174,7 @@ const GuestSpreadsheet = memo(function GuestSpreadsheet({ guests, canDelete, del
       <div className="spreadsheet-scroll" role="region" aria-label="Guest spreadsheet" tabIndex={0}>
         <table className={`guest-spreadsheet ${canDelete ? 'has-delete-actions' : ''}`}>
           <thead><tr><th className="sticky-family">Guest</th><th>Guests</th><th>RSVP</th><th>Invitation sent</th><th>Last call</th><th>Check-in</th><th>Check-out</th><th>Number of rooms</th><th>Room numbers</th><th className="sheet-action-heading"><span className="sr-only">Actions</span></th></tr></thead>
-          <tbody>{guests.map(guest => <tr key={guest.id}><th scope="row" className="sticky-family"><button className="sheet-family-button" onClick={() => onOpen(guest)}>{guest.family_name}<small>{guest.contact_name || guest.phone || 'View details'}</small>{guest.self_rsvp && <span className="self-rsvp-tag">Self RSVP</span>}</button></th><td>{guest.guest_count}</td><td><span className={`rsvp-pill ${guest.rsvp_status === 'pending' && !guest.invitation_sent ? 'rsvp-not-invited' : `rsvp-${guest.rsvp_status}`}`}>{rsvpLabel(guest)}</span></td><td>{guest.invitation_sent ? <span className="sheet-complete"><Check size={14} />{formatDate(guest.invitation_sent_at)}</span> : <span className="sheet-muted">Not sent</span>}</td><td>{guest.invitation_call_made ? <span className="sheet-complete"><Phone size={14} />{formatDate(guest.last_called_at)}</span> : <span className="sheet-muted">Not called</span>}</td><td>{guest.public_rsvp_checkin_date ? formatDateOnly(guest.public_rsvp_checkin_date) : formatDate(guest.check_in_at) || '—'}</td><td>{formatDateOnly(guest.public_rsvp_checkout_date) || formatDate(guest.check_out_at) || '—'}</td><td>{guest.room_count ?? '—'}</td><td>{guest.assigned_room_numbers.join(', ') || '—'}</td><td className="sheet-action"><span className="sheet-row-actions"><button className="sheet-edit-button" aria-label={`Edit ${guest.family_name}`} title="Edit guest" onClick={() => onEdit(guest)}><Edit3 size={16} /></button>{canDelete && <button className="sheet-delete-button" aria-label={`Delete ${guest.family_name}`} title="Delete guest" disabled={deletingGuestId === guest.id} onClick={() => onDelete(guest)}><Trash2 size={15} /></button>}</span></td></tr>)}</tbody>
+          <tbody>{guests.map(guest => <tr key={guest.id}><th scope="row" className="sticky-family"><button className="sheet-family-button" onClick={() => onOpen(guest)}>{guest.family_name}<small>{guest.contact_name || guest.phone || 'View details'}</small>{guest.marked_for_gifts && <span className="self-rsvp-tag">Marked for gifts</span>}{guest.self_rsvp && <span className="self-rsvp-tag">Self RSVP</span>}</button></th><td>{guest.guest_count}</td><td><span className={`rsvp-pill ${guest.rsvp_status === 'pending' && !guest.invitation_sent ? 'rsvp-not-invited' : `rsvp-${guest.rsvp_status}`}`}>{rsvpLabel(guest)}</span></td><td>{guest.invitation_sent ? <span className="sheet-complete"><Check size={14} />{formatDate(guest.invitation_sent_at)}</span> : <span className="sheet-muted">Not sent</span>}</td><td>{guest.invitation_call_made ? <span className="sheet-complete"><Phone size={14} />{formatDate(guest.last_called_at)}</span> : <span className="sheet-muted">Not called</span>}</td><td>{guest.public_rsvp_checkin_date ? formatDateOnly(guest.public_rsvp_checkin_date) : formatDate(guest.check_in_at) || '—'}</td><td>{formatDateOnly(guest.public_rsvp_checkout_date) || formatDate(guest.check_out_at) || '—'}</td><td>{guest.room_count ?? '—'}</td><td>{guest.assigned_room_numbers.join(', ') || '—'}</td><td className="sheet-action"><span className="sheet-row-actions"><button className="sheet-edit-button" aria-label={`Edit ${guest.family_name}`} title="Edit guest" onClick={() => onEdit(guest)}><Edit3 size={16} /></button>{canDelete && <button className="sheet-delete-button" aria-label={`Delete ${guest.family_name}`} title="Delete guest" disabled={deletingGuestId === guest.id} onClick={() => onDelete(guest)}><Trash2 size={15} /></button>}</span></td></tr>)}</tbody>
         </table>
       </div>
       <p className="spreadsheet-hint">Scroll sideways to see more columns.</p>
@@ -1073,6 +1196,8 @@ function GuestEditor({ workspaceId, guest, onClose, onSaved }: {
   const [guestCount, setGuestCount] = useState(String(guest?.guest_count ?? 1))
   const [cardOnly, setCardOnly] = useState(guest?.card_only ?? false)
   const [markedForGifts, setMarkedForGifts] = useState(guest?.marked_for_gifts ?? false)
+  const [weddingGiftDescription, setWeddingGiftDescription] = useState(guest?.wedding_gift_description ?? '')
+  const [returnGiftDescription, setReturnGiftDescription] = useState(guest?.return_gift_description ?? '')
   const [invitationSent, setInvitationSent] = useState(guest?.invitation_sent ?? false)
   const [callMade, setCallMade] = useState(guest?.invitation_call_made ?? false)
   const [lastCalledAt, setLastCalledAt] = useState(guest?.last_called_at ?? '')
@@ -1106,6 +1231,8 @@ function GuestEditor({ workspaceId, guest, onClose, onSaved }: {
       guest_count: rsvpStatus === 'declined' ? 0 : Number(guestCount),
       card_only: cardOnly,
       marked_for_gifts: markedForGifts,
+      wedding_gift_description: weddingGiftDescription.trim(),
+      return_gift_description: returnGiftDescription.trim(),
       invitation_sent: invitationSent,
       invitation_sent_at: invitationSent ? (guest?.invitation_sent_at ?? new Date().toISOString()) : null,
       invitation_call_made: callMade,
@@ -1123,7 +1250,9 @@ function GuestEditor({ workspaceId, guest, onClose, onSaved }: {
         : await supabase.from('guest_groups').insert(payload).select().single()
       if (result.error) {
         const message = result.error.message
-        setError(message.includes('guest_groups_checkout_after_checkin')
+        setError((result.error.code === 'PGRST204' || result.error.code === '42703') && (message.includes('wedding_gift_description') || message.includes('return_gift_description') || message.includes('marked_for_gifts'))
+          ? 'Gift fields are not set up in the database yet. Ask your admin to apply the guest gift migrations, then try again.'
+          : message.includes('guest_groups_checkout_after_checkin')
           ? 'Check-out needs to be after check-in.'
           : message.toLowerCase().includes('row-level security') || message.toLowerCase().includes('permission')
             ? 'You don’t have permission to save this guest. Ask your workspace admin for access.'
@@ -1160,8 +1289,9 @@ function GuestEditor({ workspaceId, guest, onClose, onSaved }: {
 
   return <div className="dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><section className="guest-dialog editor-dialog" role="dialog" aria-modal="true" aria-labelledby="guest-editor-title"><header className="dialog-header"><div><span className="guest-eyebrow">GUEST DETAILS</span><h2 id="guest-editor-title">{guest ? 'Edit guest' : 'Add a guest'}</h2></div><button className="dialog-close" onClick={onClose} aria-label="Close"><X size={20} /></button></header><form className="guest-form" onSubmit={save}>
     <fieldset className="form-section"><legend>Guest</legend><label className="form-field">Guest name <span className="required-mark">*</span><input autoFocus value={guestName} onChange={event => setGuestName(event.target.value)} placeholder="e.g. Patel guest" maxLength={140} required /></label><div className="form-two-col"><label className="form-field">Main contact <span className="optional-label">Optional</span><input value={contactName} onChange={event => setContactName(event.target.value)} placeholder="Contact name" maxLength={120} /></label><label className="form-field">Phone number <span className="optional-label">Optional</span><input type="tel" autoComplete="tel" value={phone} onChange={event => setPhone(event.target.value)} placeholder="Phone number" maxLength={40} /></label></div><label className="form-field short-field">Number of guests<input type="number" inputMode="numeric" min="0" max="500" value={rsvpStatus === 'declined' ? '0' : guestCount} onChange={event => setGuestCount(event.target.value)} required disabled={rsvpStatus === 'declined'} /><small className="field-hint">{rsvpStatus === 'declined' ? 'Declined RSVPs have a headcount of 0.' : 'Start with your estimate. Update this number as replies come in.'}</small></label></fieldset>
-    <fieldset className="form-section"><legend>Invitation and reply</legend><label className="check-row"><input type="checkbox" checked={cardOnly} onChange={event => setCardOnly(event.target.checked)} /><span><strong>Card only</strong><small>They’ll receive a printed card and won’t appear in “To invite”.</small></span></label><label className="check-row"><input type="checkbox" checked={markedForGifts} onChange={event => setMarkedForGifts(event.target.checked)} /><span><strong>Marked for gifts</strong><small>They appear in gift tracking once their RSVP is confirmed.</small></span></label><label className="check-row"><input type="checkbox" checked={invitationSent} onChange={event => setInvitationSent(event.target.checked)} /><span><strong>Invitation sent</strong><small>Mark this when their invitation has been sent.</small></span></label><div className="call-status-control"><label className="check-row"><input type="checkbox" checked={callMade} onChange={event => setCallMade(event.target.checked)} /><span><strong>Call made</strong><small>{lastCalledAt ? `Last called ${formatDate(lastCalledAt)}.` : 'Mark this after calling.'}</small></span></label>{guest && callMade && <button type="button" className="record-call-button" onClick={() => setLastCalledAt(new Date().toISOString())}>Record another call</button>}</div><div className="form-field rsvp-select-field"><span>RSVP status</span><DropdownSelect value={rsvpStatus} onChange={value => { const nextStatus = value as RsvpStatus; setRsvpStatus(nextStatus); if (nextStatus === 'declined') setGuestCount('0'); else if (rsvpStatus === 'declined' && Number(guestCount) === 0) setGuestCount('1') }} ariaLabel="RSVP status" className="form-dropdown-select" options={[{ value: 'pending', label: 'No reply yet' }, { value: 'confirmed', label: 'Confirmed' }, { value: 'maybe', label: 'Not sure yet' }, { value: 'declined', label: 'Declined' }]} /></div></fieldset>
+    <fieldset className="form-section"><legend>Invitation and reply</legend><label className="check-row"><input type="checkbox" checked={cardOnly} onChange={event => setCardOnly(event.target.checked)} /><span><strong>Card only</strong><small>They’ll receive a printed card and won’t appear in “To invite”.</small></span></label><label className="check-row"><input type="checkbox" checked={markedForGifts} onChange={event => setMarkedForGifts(event.target.checked)} /><span><strong>Marked for gifts</strong><small>They appear in gift tracking once their RSVP is confirmed.</small></span></label>{markedForGifts && <><label className="form-field">Return gift description <span className="optional-label">Optional</span><textarea value={returnGiftDescription} onChange={event => setReturnGiftDescription(event.target.value)} maxLength={500} placeholder="What will we give this guest?" rows={3} /></label></>}<label className="check-row"><input type="checkbox" checked={invitationSent} onChange={event => setInvitationSent(event.target.checked)} /><span><strong>Invitation sent</strong><small>Mark this when their invitation has been sent.</small></span></label><div className="call-status-control"><label className="check-row"><input type="checkbox" checked={callMade} onChange={event => setCallMade(event.target.checked)} /><span><strong>Call made</strong><small>{lastCalledAt ? `Last called ${formatDate(lastCalledAt)}.` : 'Mark this after calling.'}</small></span></label>{guest && callMade && <button type="button" className="record-call-button" onClick={() => setLastCalledAt(new Date().toISOString())}>Record another call</button>}</div><div className="form-field rsvp-select-field"><span>RSVP status</span><DropdownSelect value={rsvpStatus} onChange={value => { const nextStatus = value as RsvpStatus; setRsvpStatus(nextStatus); if (nextStatus === 'declined') setGuestCount('0'); else if (rsvpStatus === 'declined' && Number(guestCount) === 0) setGuestCount('1') }} ariaLabel="RSVP status" className="form-dropdown-select" options={[{ value: 'pending', label: 'No reply yet' }, { value: 'confirmed', label: 'Confirmed' }, { value: 'maybe', label: 'Not sure yet' }, { value: 'declined', label: 'Declined' }]} /></div></fieldset>
     <fieldset className="form-section"><legend>Stay details <span className="optional-label">Optional</span></legend><div className="form-two-col"><label className="form-field">Check-in date and time<input type="datetime-local" value={checkIn} onChange={event => setCheckIn(event.target.value)} /></label><label className="form-field">Check-out date and time<input type="datetime-local" value={checkOut} onChange={event => setCheckOut(event.target.value)} /></label></div><label className="form-field short-field">Number of rooms<input type="number" inputMode="numeric" min="0" max="100" value={roomCount} onChange={event => setRoomCount(event.target.value)} placeholder="Leave blank if not sure" /></label><div className="assigned-rooms-editor"><div className="assigned-rooms-heading">Room numbers assigned <span className="optional-label">Optional</span></div>{assignedRooms.length === 0 && <p className="room-assignment-hint">Add room numbers once the hotel assigns them.</p>}{assignedRooms.map((room, index) => <div className="assigned-room-row" key={index}><label className="sr-only" htmlFor={`assigned-room-${index}`}>Room number {index + 1}</label><input id={`assigned-room-${index}`} value={room} maxLength={30} onChange={event => setAssignedRooms(current => current.map((value, roomIndex) => roomIndex === index ? event.target.value : value))} placeholder={`Room ${index + 1} number`} /><button type="button" className="remove-room-button" onClick={() => setAssignedRooms(current => current.filter((_, roomIndex) => roomIndex !== index))} aria-label={`Remove room ${room || index + 1}`}><X size={17} /></button></div>)}<button type="button" className="add-room-button" onClick={() => setAssignedRooms(current => [...current, ''])}><Plus size={15} /> Add a room number</button></div></fieldset>
+    <label className="form-field guest-gift-description-field">Wedding gift description <span className="optional-label">Optional</span><textarea value={weddingGiftDescription} onChange={event => setWeddingGiftDescription(event.target.value)} maxLength={500} placeholder="What did this guest give?" rows={3} /></label>
     <label className="form-field notes-field">Note <span className="optional-label">Optional</span><textarea value={notes} onChange={event => setNotes(event.target.value)} rows={2} maxLength={1000} placeholder="Anything helpful to remember" /></label>
     <section className="guest-create-documents" aria-label="Documents"><div><strong>Documents</strong><small>Optional · PDFs or images, up to 2 MB each</small></div><label className="guest-document-upload"><input type="file" accept="application/pdf,image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif" multiple onChange={selectDocuments} /><span><Upload size={15} />Choose files</span></label>{documentFiles.length > 0 && <p>{documentFiles.length === 1 ? documentFiles[0].name : `${documentFiles.length} files selected`}</p>}</section>
     {error && <p className="form-error" role="alert">{error}</p>}<div className="dialog-actions"><button type="button" className="secondary-button" onClick={onClose} disabled={saving}>Cancel</button><button className="primary-button" disabled={saving}>{saving ? <LoaderCircle className="spin" size={17} /> : <Check size={17} />}{guest ? 'Save changes' : 'Save guest'}</button></div>
@@ -1169,7 +1299,7 @@ function GuestEditor({ workspaceId, guest, onClose, onSaved }: {
 }
 
 function GuestDetails({ workspaceId, guest, canDelete, deleting, onDelete, onClose, onEdit }: { workspaceId: string; guest: GuestGroup; canDelete: boolean; deleting: boolean; onDelete: () => void; onClose: () => void; onEdit: () => void }) {
-  return <div className="dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><section className="guest-dialog detail-dialog" role="dialog" aria-modal="true" aria-labelledby="guest-detail-title"><header className="dialog-header"><div><span className="guest-eyebrow">GUEST DETAILS</span><h2 id="guest-detail-title">{guest.family_name}</h2></div><button className="dialog-close" onClick={onClose} aria-label="Close"><X size={20} /></button></header><div className="detail-body"><div className="detail-highlight"><Users size={18} /><strong>{guest.guest_count} {guest.guest_count === 1 ? 'guest' : 'guests'}</strong><span className={`rsvp-pill ${guest.rsvp_status === 'pending' && !guest.invitation_sent ? 'rsvp-not-invited' : `rsvp-${guest.rsvp_status}`}`}>{rsvpLabel(guest)}</span>{guest.card_only && <span className="card-only-tag">Card only</span>}{guest.marked_for_gifts && <span className="card-only-tag">Marked for gifts</span>}{guest.self_rsvp && <span className="self-rsvp-tag">Self RSVP</span>}</div><dl className="detail-list"><DetailLine label="Marked for gifts" value={guest.marked_for_gifts ? 'Yes' : 'No'} /><DetailLine label="Main contact" value={guest.contact_name || guest.family_name} /><DetailLine label="Phone number" value={guest.phone || 'Not added'} /><DetailLine label="Invitation" value={guest.invitation_sent ? `Sent${guest.invitation_sent_at ? ` · ${formatDate(guest.invitation_sent_at)}` : ''}` : 'Not sent'} /><DetailLine label="Invitation call" value={guest.invitation_call_made ? `Made${guest.last_called_at ? ` · ${formatDate(guest.last_called_at)}` : ''}` : 'Not made'} /><DetailLine label="Check-in" value={formatDateOnly(guest.public_rsvp_checkin_date) || formatDate(guest.check_in_at) || 'Not added'} /><DetailLine label="Check-out" value={formatDateOnly(guest.public_rsvp_checkout_date) || formatDate(guest.check_out_at) || 'Not added'} /><DetailLine label="Number of rooms" value={guest.room_count === null ? 'Not added' : String(guest.room_count)} /><DetailLine label="Room numbers assigned" value={guest.assigned_room_numbers.join(', ') || 'Not assigned'} />{Object.entries(guest.public_rsvp_custom_answers ?? {}).filter(([, answer]) => answer?.value).map(([id, answer]) => <DetailLine key={id} label={answer.label || 'Additional RSVP answer'} value={answer.value} />)}<DetailLine label="Note" value={guest.notes || 'None'} /></dl>{canDelete && <GuestRsvpLink workspaceId={workspaceId} guestId={guest.id} guestName={guest.family_name} />} {canDelete && <GuestIdentificationDocument workspaceId={workspaceId} guestId={guest.id} />}<GuestDocuments workspaceId={workspaceId} guestId={guest.id} canManage={canDelete} /></div><footer className="dialog-actions detail-actions"><button className="secondary-button" onClick={onClose}>Close</button><button className="primary-button" onClick={onEdit}><Edit3 size={16} /> Edit guest</button>{canDelete && <button className="danger-button danger-icon-button" onClick={onDelete} disabled={deleting} aria-label="Delete guest" title="Delete guest"><Trash2 size={15} /></button>}</footer></section></div>
+  return <div className="dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><section className="guest-dialog detail-dialog" role="dialog" aria-modal="true" aria-labelledby="guest-detail-title"><header className="dialog-header"><div><span className="guest-eyebrow">GUEST DETAILS</span><h2 id="guest-detail-title">{guest.family_name}</h2></div><button className="dialog-close" onClick={onClose} aria-label="Close"><X size={20} /></button></header><div className="detail-body"><div className="detail-highlight"><Users size={18} /><strong>{guest.guest_count} {guest.guest_count === 1 ? 'guest' : 'guests'}</strong><span className={`rsvp-pill ${guest.rsvp_status === 'pending' && !guest.invitation_sent ? 'rsvp-not-invited' : `rsvp-${guest.rsvp_status}`}`}>{rsvpLabel(guest)}</span>{guest.card_only && <span className="card-only-tag">Card only</span>}{guest.marked_for_gifts && <span className="self-rsvp-tag">Marked for gifts</span>}{guest.self_rsvp && <span className="self-rsvp-tag">Self RSVP</span>}</div><dl className="detail-list"><DetailLine label="Marked for gifts" value={guest.marked_for_gifts ? 'Yes' : 'No'} /><DetailLine label="Wedding gift description" value={guest.wedding_gift_description || 'Not added'} />{guest.marked_for_gifts && <DetailLine label="Return gift description" value={guest.return_gift_description || 'Not added'} />}<DetailLine label="Main contact" value={guest.contact_name || guest.family_name} /><DetailLine label="Phone number" value={guest.phone || 'Not added'} /><DetailLine label="Invitation" value={guest.invitation_sent ? `Sent${guest.invitation_sent_at ? ` · ${formatDate(guest.invitation_sent_at)}` : ''}` : 'Not sent'} /><DetailLine label="Invitation call" value={guest.invitation_call_made ? `Made${guest.last_called_at ? ` · ${formatDate(guest.last_called_at)}` : ''}` : 'Not made'} /><DetailLine label="Check-in" value={formatDateOnly(guest.public_rsvp_checkin_date) || formatDate(guest.check_in_at) || 'Not added'} /><DetailLine label="Check-out" value={formatDateOnly(guest.public_rsvp_checkout_date) || formatDate(guest.check_out_at) || 'Not added'} /><DetailLine label="Number of rooms" value={guest.room_count === null ? 'Not added' : String(guest.room_count)} /><DetailLine label="Room numbers assigned" value={guest.assigned_room_numbers.join(', ') || 'Not assigned'} />{Object.entries(guest.public_rsvp_custom_answers ?? {}).filter(([, answer]) => answer?.value).map(([id, answer]) => <DetailLine key={id} label={answer.label || 'Additional RSVP answer'} value={answer.value} />)}<DetailLine label="Note" value={guest.notes || 'None'} /></dl>{canDelete && <GuestRsvpLink workspaceId={workspaceId} guestId={guest.id} guestName={guest.family_name} />} {canDelete && <GuestIdentificationDocument workspaceId={workspaceId} guestId={guest.id} />}<GuestDocuments workspaceId={workspaceId} guestId={guest.id} canManage={canDelete} /></div><footer className="dialog-actions detail-actions"><button className="secondary-button" onClick={onClose}>Close</button><button className="primary-button" onClick={onEdit}><Edit3 size={16} /> Edit guest</button>{canDelete && <button className="danger-button danger-icon-button" onClick={onDelete} disabled={deleting} aria-label="Delete guest" title="Delete guest"><Trash2 size={15} /></button>}</footer></section></div>
 }
 
 function LodgingDocumentsDialog({ workspaceId, guest, onClose }: { workspaceId: string; guest: GuestGroup; onClose: () => void }) {
